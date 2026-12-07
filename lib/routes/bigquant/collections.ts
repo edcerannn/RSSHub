@@ -1,14 +1,16 @@
-import { Route, ViewType } from '@/types';
+import type { Route } from '@/types';
+import { ViewType } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import MarkdownIt from 'markdown-it';
+import MarkdownIt from '@/utils/markdown-it';
+import { parseDate } from '@/utils/time';
+
 const md = MarkdownIt({
     html: true,
 });
 
 export const route: Route = {
     path: '/collections',
-    categories: ['finance', 'popular'],
+    categories: ['finance'],
     view: ViewType.Articles,
     example: '/bigquant/collections',
     parameters: {},

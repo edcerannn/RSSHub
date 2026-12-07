@@ -1,10 +1,12 @@
-import { Route } from '@/types';
+import { load } from 'cheerio';
+
+import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { load } from 'cheerio';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
+
 import { cookieJar, processArticle } from './utils';
+
 const baseUrl = 'http://stno1.playno1.com';
 
 export const route: Route = {
@@ -30,8 +32,8 @@ export const route: Route = {
     maintainers: ['TonyRL'],
     handler,
     description: `| 全部文章 | 情趣體驗報告 | 情趣新聞 | 情趣研究所 |
-  | -------- | ------------ | -------- | ---------- |
-  | all      | experience   | news     | graduate   |`,
+| -------- | ------------ | -------- | ---------- |
+| all      | experience   | news     | graduate   |`,
 };
 
 async function handler(ctx) {
@@ -45,12 +47,12 @@ async function handler(ctx) {
     let items = $('.fallsBox')
         .toArray()
         .map((item) => {
-            item = $(item);
+            const $item = $(item);
             return {
-                title: item.find('.ftitle a').attr('title'),
-                link: item.find('.ftitle a').attr('href'),
-                pubDate: timezone(parseDate(item.find('.dateBox').text(), 'YYYY-MM-DD HH:mm'), 8),
-                author: item.find('.dateBox span a').eq(0).text().trim(),
+                title: $item.find('.ftitle a').attr('title')!,
+                link: $item.find('.ftitle a').attr('href'),
+                pubDate: parseDate($item.find('.dateBox').text(), 'YYYY-MM-DD HH:mm', 8),
+                author: $item.find('.dateBox span a').eq(0).text().trim(),
             };
         });
 
@@ -60,6 +62,6 @@ async function handler(ctx) {
         title: $('head title').text(),
         link: url,
         item: items,
-        language: 'zh-TW',
+        language: 'zh-TW' as const,
     };
 }

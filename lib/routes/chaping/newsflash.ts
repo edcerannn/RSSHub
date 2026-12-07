@@ -1,12 +1,12 @@
-import { Route } from '@/types';
+import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const host = 'https://chaping.cn';
 
 export const route: Route = {
     path: '/newsflash',
-    categories: ['new-media', 'popular'],
+    categories: ['new-media'],
     example: '/chaping/newsflash',
     parameters: {},
     features: {

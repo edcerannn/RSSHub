@@ -1,13 +1,20 @@
-import { Route } from '@/types';
-import cache from '@/utils/cache';
+import pMap from 'p-map';
+
+import type { DataItem, Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
+
 import { baseUrl, parseArticle } from './utils';
 
 const rangeMap = {
     daily: '日榜',
     weekly: '周榜',
     monthly: '月榜',
+};
+
+const parseArticleResult = async (item: DataItem) => {
+    const [result] = await Promise.allSettled([parseArticle(item)]);
+    return result;
 };
 
 export const route: Route = {
@@ -34,8 +41,8 @@ export const route: Route = {
     handler,
     url: 'woshipm.com/',
     description: `| 日榜  | 周榜   | 月榜    |
-  | ----- | ------ | ------- |
-  | daily | weekly | monthly |`,
+| ----- | ------ | ------- |
+| daily | weekly | monthly |`,
 };
 
 async function handler(ctx) {
@@ -47,13 +54,14 @@ async function handler(ctx) {
         return {
             title: item.articleTitle,
             description: item.articleSummary,
-            link: `${baseUrl}/${item.type}/${item.id}.html`,
+            link: `${baseUrl}/${item.type || 'ai'}/${item.id}.html`,
             pubDate: parseDate(item.publishTime, 'x'),
             author: item.articleAuthor,
         };
     });
 
-    const result = await Promise.all(list.map((item) => parseArticle(item, cache.tryGet)));
+    const results = await pMap(list, parseArticleResult, { concurrency: 3 });
+    const result = results.filter((result) => result.status === 'fulfilled').map((result) => result.value);
 
     return {
         title: `热门文章 - ${rangeMap[range]} - 人人都是产品经理`,

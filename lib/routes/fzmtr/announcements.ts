@@ -1,7 +1,8 @@
-import { Route } from '@/types';
-import got from '@/utils/got';
 import { load } from 'cheerio';
-import { parseDate } from '@/utils/parse-date';
+
+import type { Route } from '@/types';
+import got from '@/utils/got';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/announcements',
@@ -29,23 +30,23 @@ async function handler() {
 
     const $ = load(data);
     const list = $('span#resources li')
-        .map((_, item) => {
-            item = $(item);
-            const url = `http://${domain}` + item.find('a').attr('href');
-            const title = item.find('a').text();
-            const publishTime = parseDate(item.find('span').text());
+        .toArray()
+        .map((item) => {
+            const $item = $(item);
+            const url = `http://${domain}` + $item.find('a').attr('href');
+            const title = $item.find('a').text();
+            const publishTime = parseDate($item.find('span').text());
             return {
                 title,
                 link: url,
                 author: '福州地铁',
                 pubtime: publishTime,
             };
-        })
-        .get();
+        });
 
     return {
         title: '福州地铁通知公告',
-        url: announcementsUrl,
+        link: announcementsUrl,
         description: '福州地铁通知公告',
         item: list.map((item) => ({
             title: item.title,

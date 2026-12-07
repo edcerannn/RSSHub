@@ -1,80 +1,145 @@
-import { getCurrentPath } from '@/utils/helpers';
-const __dirname = getCurrentPath(import.meta.url);
+import type { z } from 'zod';
 
-import cache from '@/utils/cache';
+import type { Crowdfunding } from '@/routes/mi/templates/crowdfunding';
+import type { NewProduct } from '@/routes/mi/templates/newproduct';
 import ofetch from '@/utils/ofetch';
-import { art } from '@/utils/render';
-import dayjs from 'dayjs';
-import 'dayjs/locale/zh-cn';
-import localizedFormat from 'dayjs/plugin/localizedFormat';
-import timezone from 'dayjs/plugin/timezone';
-import utc from 'dayjs/plugin/utc';
-import path from 'node:path';
-import { CrowdfundingData, CrowdfundingDetailData, CrowdfundingDetailInfo, CrowdfundingItem, CrowdfundingList, DataResponse } from './types';
 
-dayjs.extend(localizedFormat);
-dayjs.extend(timezone);
-dayjs.extend(utc);
+import type { CrowdfundingDetailItem, CrowdfundingListItem, NewProductDetailItem, NewProductListItem } from './types';
+import { CrowdfundingDetailResponseSchema, CrowdfundingListResponseSchema, NewProductDetailResponseSchema, NewProductListResponseSchema } from './types';
+
+// Common
 
 /**
- * 获取众筹项目列表
+ * Remove duplicate items by key, keeping the first occurrence of each key.
  *
- * @returns {Promise<CrowdfundingList[]>} 众筹项目列表。
+ * @param {Item[]} items - Items to deduplicate.
+ * @param {Function} getKey - Key selector.
+ * @returns {Item[]} Deduplicated items.
  */
-export const getCrowdfundingList = async (): Promise<CrowdfundingList[]> => {
-    const response = await ofetch<DataResponse<CrowdfundingData>>('https://m.mi.com/v1/crowd/crowd_home', {
-        headers: {
-            referrer: 'https://m.mi.com/',
-        },
-        method: 'POST',
-    });
-    return response.data.list;
+export const dedupeByKey = <Item, Key>(items: Item[], getKey: (item: Item) => Key): Item[] =>
+    Map.groupBy(items, (item) => getKey(item))
+        .values()
+        .toArray()
+        .map((group) => group[0]);
+
+// Crowdfunding
+
+/**
+ * Fetch the list of crowdfunding projects, merging the current projects (primary) with the history projects (supplement).
+ *
+ * @returns {Promise<CrowdfundingListItem[]>} The merged crowdfunding project list.
+ */
+const getCrowdfundingList = async (): Promise<CrowdfundingListItem[]> => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping
+    const fetch = (query?: Record<string, number>) =>
+        ofetch<z.infer<typeof CrowdfundingListResponseSchema>>('https://m.mi.com/v1/crowd/crowd_home', {
+            method: 'POST',
+            query,
+            schema: CrowdfundingListResponseSchema,
+        });
+    const [response, historyResponse] = await Promise.all([fetch(), fetch({ status: 1 })]);
+    const items = [...response.data.list, ...historyResponse.data.list].flatMap((group) => group.items);
+    const list = dedupeByKey(items, (item) => item.project_id);
+    return list;
 };
 
 /**
- * 获取众筹项目详情并缓存
+ * Fetch crowdfunding project details.
  *
- * @param {CrowdfundingItem} item - 众筹项目。
- * @returns {Promise<CrowdfundingDetailInfo>} 众筹项目详情。
+ * @param {CrowdfundingListItem} item - Crowdfunding item.
+ * @returns {Promise<CrowdfundingDetailItem>} Crowdfunding item details.
  */
-export const getCrowdfundingItem = (item: CrowdfundingItem): Promise<CrowdfundingDetailInfo> =>
-    cache.tryGet(`mi:crowdfunding:${item.project_id}`, async () => {
-        const response = await ofetch<DataResponse<CrowdfundingDetailData>>('https://m.mi.com/v1/crowd/crowd_detail', {
-            headers: {
-                referrer: 'https://m.mi.com/crowdfunding/home',
-            },
-            method: 'POST',
-            query: {
-                project_id: item.project_id,
-            },
-        });
-        // 建议零售价
-        if (response.data.crowd_funding_info.product_market_price === undefined) {
-            response.data.crowd_funding_info.product_market_price = item.product_market_price;
-        }
-        // 众筹开始
-        if (response.data.crowd_funding_info.start_time_desc === undefined) {
-            response.data.crowd_funding_info.start_time_desc = formatDate(response.data.crowd_funding_info.start_time);
-        }
-        // 众筹结束
-        if (response.data.crowd_funding_info.end_time_desc === undefined) {
-            response.data.crowd_funding_info.end_time_desc = formatDate(response.data.crowd_funding_info.end_time);
-        }
-        return response.data.crowd_funding_info;
-    }) as Promise<CrowdfundingDetailInfo>;
+const getCrowdfundingItem = async (item: CrowdfundingListItem): Promise<CrowdfundingDetailItem> => {
+    const response = await ofetch<z.infer<typeof CrowdfundingDetailResponseSchema>>('https://m.mi.com/v1/crowd/crowd_detail', {
+        method: 'POST',
+        query: {
+            project_id: item.project_id,
+        },
+        schema: CrowdfundingDetailResponseSchema,
+    });
+    return response.data.crowd_funding_info;
+};
+
+// NewProduct
 
 /**
- * 渲染众筹项目模板
+ * Fetch the list of new products, merging `date_list` (primary) with `history_date_list` (supplement) and `new_list` (supplement).
  *
- * @param {CrowdfundingDetailInfo} item - 众筹项目详情。
- * @returns {string} 渲染后的众筹项目模板字符串。
+ * @returns {Promise<NewProductListItem[]>} The merged new product list.
  */
-export const renderCrowdfunding = (item: CrowdfundingDetailInfo): string => art(path.join(__dirname, 'templates/crowdfunding.art'), item);
+const getNewProductList = async (): Promise<NewProductListItem[]> => {
+    const response = await ofetch<z.infer<typeof NewProductListResponseSchema>>('https://api.m.mi.com/v1/home/product_channel_get_list', {
+        method: 'POST',
+        schema: NewProductListResponseSchema,
+    });
+    const items = [...response.data.date_list.flatMap((group) => group.product_list), ...response.data.history_date_list.flatMap((group) => group.product_list), ...response.data.new_list];
+    const list = dedupeByKey(items, (item) => item.product_id);
+    return list;
+};
 
-const formatDate = (timestamp: number): string => dayjs.unix(timestamp).tz('Asia/Shanghai').locale('zh-cn').format('lll');
+/**
+ * Fetch new product details.
+ *
+ * @param {NewProductListItem} item - New product list item.
+ * @returns {Promise<NewProductDetailItem>} New product details.
+ */
+const getNewProductItem = async (item: NewProductListItem): Promise<NewProductDetailItem> => {
+    const response = await ofetch<z.infer<typeof NewProductDetailResponseSchema>>('https://m.mi.com/mtop/xiaomishop/product/info', {
+        body: [{}, { productId: item.product_id }],
+        method: 'POST',
+        schema: NewProductDetailResponseSchema,
+    });
+    return response.data;
+};
+
+// Conversion
+
+/**
+ * Convert CrowdfundingListItem + CrowdfundingDetailItem to Crowdfunding template props.
+ *
+ * @param {CrowdfundingListItem} listItem - Crowdfunding list item.
+ * @param {CrowdfundingDetailItem} detailItem - Crowdfunding detail item.
+ * @returns {Crowdfunding} Crowdfunding template props.
+ */
+const toCrowdfunding = (listItem: CrowdfundingListItem, detailItem: CrowdfundingDetailItem): Crowdfunding => ({
+    image: detailItem.big_image,
+    sellPoint: detailItem.project_desc,
+    price: detailItem.price,
+    marketPrice: listItem.product_market_price,
+    startTime: Temporal.Instant.fromEpochMilliseconds(detailItem.start_time * 1000),
+    endTime: Temporal.Instant.fromEpochMilliseconds(detailItem.end_time * 1000),
+    sendInfo: detailItem.send_info,
+    supportList: detailItem.support_list.map((support) => ({
+        image: support.goods_list[0]?.goods_image ?? '',
+        name: support.name,
+        price: support.price,
+        description: support.support_desc,
+    })),
+});
+
+/**
+ * Convert NewProductListItem + NewProductDetailItem to NewProduct template props.
+ *
+ * @param {NewProductListItem} listItem - New product list item.
+ * @param {NewProductDetailItem} detailItem - New product detail item.
+ * @returns {NewProduct} New product template props.
+ */
+const toNewProduct = (listItem: NewProductListItem, detailItem: NewProductDetailItem): NewProduct => ({
+    image: listItem.img,
+    sellPointList: detailItem.product.sellPointList,
+    goodsList: [...(detailItem.goodsInfo.goodsList ?? []), ...(detailItem.relationBatchedInfo?.relationBatchedList.flatMap((relation) => relation.goodsInfo) ?? [])].map((goods) => ({
+        image: goods.imgUrl,
+        name: goods.name,
+        marketPrice: goods.marketPrice,
+        price: goods.price,
+    })),
+});
 
 export default {
     getCrowdfundingList,
     getCrowdfundingItem,
-    renderCrowdfunding,
+    getNewProductList,
+    getNewProductItem,
+    toCrowdfunding,
+    toNewProduct,
 };

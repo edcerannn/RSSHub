@@ -1,7 +1,27 @@
-import { Route } from '@/types';
+import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
+
+function parseBulletinDate(value?: string) {
+    if (!value?.trim()) {
+        return;
+    }
+    return parseDate(value, 8);
+}
+
+function bulletinLink(value: string | undefined, fallback: string) {
+    if (value) {
+        try {
+            const url = new URL(value, 'https://ehall.wtu.edu.cn');
+            if (url.protocol === 'https:' || url.protocol === 'http:') {
+                return url.href;
+            }
+        } catch {
+            // Preserve the original bulletin identity for invalid source links.
+        }
+    }
+    return fallback;
+}
 
 export const route: Route = {
     path: '/:type',
@@ -20,8 +40,8 @@ export const route: Route = {
     maintainers: ['loyio'],
     handler,
     description: `| 公告类型 | 通知公告 | 教务信息 | 科研动态 |
-  | -------- | -------- | -------- | -------- |
-  | 参数     | 1        | 2        | 3        |`,
+| -------- | -------- | -------- | -------- |
+| 参数     | 1        | 2        | 3        |`,
 };
 
 async function handler(ctx) {
@@ -36,6 +56,9 @@ async function handler(ctx) {
 
     const typeInt = Number.parseInt(ctx.req.param('type'));
     const value = map.get(typeInt);
+    if (!value) {
+        throw new Error('Unsupported bulletin type. Use 1, 2, or 3.');
+    }
     const title = value.title;
     const columnId = value.id;
     const type = value.type;
@@ -51,8 +74,8 @@ async function handler(ctx) {
         description: `${title} - 武汉纺织大学信息门户`,
         item: resJson.map((item) => ({
             title: item.TITLE,
-            pubDate: timezone(parseDate(item.CREATE_TIME), 8),
-            link: item.GOTO_URL ?? `${psgUrl}type=${type}?bulletinId=${item.WID}`,
+            pubDate: parseBulletinDate(item.CREATE_TIME),
+            link: bulletinLink(item.GOTO_URL, `${psgUrl}type=${type}&bulletinId=${item.WID}`),
             author: item.PUBLISH_USER_DEPT_NAME,
         })),
     };

@@ -1,6 +1,7 @@
-import { Route } from '@/types';
+import type { Route } from '@/types';
 import got from '@/utils/got';
-import { generateData } from './utils';
+
+import { generateDataWithDetails } from './utils';
 
 export const route: Route = {
     path: '/people/pins/:id',
@@ -36,8 +37,9 @@ async function handler(ctx) {
     });
 
     return {
-        title: `${data[0].target.author.name}的知乎想法`,
+        title: `${data.length ? data[0].target.author.name : id}的知乎想法`,
         link: `https://www.zhihu.com/people/${id}/pins`,
-        item: generateData(data),
+        item: await generateDataWithDetails(data),
+        allowEmpty: data.length === 0,
     };
 }

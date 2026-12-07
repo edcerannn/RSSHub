@@ -1,8 +1,9 @@
-import { Route } from '@/types';
+import { load } from 'cheerio';
+
+import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { load } from 'cheerio';
-import { parseRelativeDate } from '@/utils/parse-date';
+import { parseDate, parseRelativeDate } from '@/utils/time';
 
 const host = 'https://guangdiu.com';
 
@@ -22,9 +23,9 @@ export const route: Route = {
     name: '国内折扣 / 海外折扣',
     maintainers: ['Fatpandac'],
     handler,
-    description: `:::tip
-  海外折扣: [\`/guangdiu/k=daily&c=us\`](https://rsshub.app/guangdiu/k=daily\&c=us)
-  :::`,
+    description: `::: tip
+海外折扣: [\`/guangdiu/k=daily&c=us\`](https://rsshub.app/guangdiu/k=daily\\&c=us)
+:::`,
 };
 
 async function handler(ctx) {
@@ -34,24 +35,26 @@ async function handler(ctx) {
     const response = await got(url);
     const $ = load(response.data);
     const list = $('#mainleft > div.zkcontent > div.gooditem')
-        .map((_index, item) => ({
-            title: $(item).find('a.goodname').text().trim(),
-            link: new URL($(item).find('div.iteminfoarea > h2 > a').attr('href'), host).href,
-        }))
-        .get();
+        .toArray()
+        .map((item): DataItem => ({
+            title: $(item).find('a.goodname').text(),
+            link: new URL($(item).find('div.iteminfoarea > h2 > a').attr('href')!, host).href,
+        }));
 
     const items = await Promise.all(
-        list.map((item) =>
-            cache.tryGet(item.link, async () => {
+        list.map(async (item) => {
+            const article = await cache.tryGet(`guangdiu:index:article:${item.link}`, async () => {
                 const detailResponse = await got(item.link);
                 const $ = load(detailResponse.data);
 
-                item.description = $('#dabstract').html() + $('a.dgotobutton').html('前往购买');
-                item.pubDate = parseRelativeDate($('span.latesttime').text());
+                const description = $('#dabstract').html()! + $('a.dgotobutton').html('前往购买');
+                const publishTime = $('.dinfoweibo').children(':not(.latesttime)').remove().end().text().trim();
+                const pubDate = /^\d{4}-\d{2}-\d{2}/.test(publishTime) ? parseDate(publishTime, 8) : publishTime && !/^\d{1,2}-\d{1,2}\s/.test(publishTime) ? parseRelativeDate(publishTime) : undefined;
 
-                return item;
-            })
-        )
+                return { description, pubDate };
+            });
+            return { ...item, ...article };
+        })
     );
 
     return {

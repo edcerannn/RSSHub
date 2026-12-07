@@ -1,9 +1,11 @@
-import { Route } from '@/types';
-import got from '@/utils/got';
-import cache from './cache';
 import { config } from '@/config';
 import ConfigNotFoundError from '@/errors/types/config-not-found';
 import InvalidParameterError from '@/errors/types/invalid-parameter';
+import type { Route } from '@/types';
+import got from '@/utils/got';
+import { parseDate } from '@/utils/time';
+
+import cache from './cache';
 
 export const route: Route = {
     path: '/user/followings/:uid/:loginUid',
@@ -36,9 +38,9 @@ export const route: Route = {
     name: 'UP 主关注用户',
     maintainers: ['Qixingchen'],
     handler,
-    description: `:::warning
-  UP 主关注用户现在需要 b 站登录后的 Cookie 值，所以只能自建，详情见部署页面的配置模块。
-  :::`,
+    description: `::: warning
+UP 主关注用户现在需要 b 站登录后的 Cookie 值，所以只能自建，详情见部署页面的配置模块。
+:::`,
 };
 
 async function handler(ctx) {
@@ -84,7 +86,7 @@ async function handler(ctx) {
         item: data.map((item) => ({
             title: `${name} 新关注 ${item.uname}`,
             description: `${item.uname}<br>${item.sign}<br>总计${count}`,
-            pubDate: new Date(item.mtime * 1000),
+            pubDate: parseDate(item.mtime * 1000),
             link: `https://space.bilibili.com/${item.mid}`,
         })),
     };

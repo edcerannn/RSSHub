@@ -1,8 +1,9 @@
-import { Route } from '@/types';
+import querystring from 'node:querystring';
+
+import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import * as url from 'node:url';
-import querystring from 'querystring';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'http://jw.scut.edu.cn';
 const refererUrl = baseUrl + '/dist/';
@@ -24,26 +25,11 @@ const categoryMap = {
     info: { title: '信息', tag: '6' },
 };
 
-const convertTimezoneToCST = (date) => {
-    const timeZone = 8;
-    const serverOffset = date.getTimezoneOffset() / 60;
-
-    return new Date(date.getTime() - 60 * 60 * 1000 * (timeZone + serverOffset));
-};
-
-const generateArticlePubDate = (createDateStr) => {
-    const date = new Date(createDateStr);
-    date.setHours(8);
-    date.setMinutes(0);
-    date.setSeconds(0);
-    date.setMilliseconds(0);
-
-    return convertTimezoneToCST(date);
-};
+const generateArticlePubDate = (createDateStr) => parseDate(createDateStr)?.toZonedDateTimeISO('UTC').toPlainDate().toZonedDateTime({ timeZone: '+08:00', plainTime: '08:00' }).toInstant();
 
 const isRedirectPage = (data) => !!data.link;
 
-const resolveRelativeUrl = (html) => html.replaceAll('src="/', `src="${url.resolve(baseUrl, '.')}`).replaceAll('href="/', `href="${url.resolve(baseUrl, '.')}`);
+const resolveRelativeUrl = (html) => html.replaceAll('src="/', () => `src="${new URL('.', baseUrl).href}`).replaceAll('href="/', () => `href="${new URL('.', baseUrl).href}`);
 
 const apiSuccessAssert = (data) => {
     if (!data.success) {
@@ -72,8 +58,8 @@ export const route: Route = {
     maintainers: ['imkero'],
     handler,
     description: `| 全部 | 选课   | 考试 | 实践     | 交流          | 教师    | 信息 |
-  | ---- | ------ | ---- | -------- | ------------- | ------- | ---- |
-  | all  | course | exam | practice | communication | teacher | info |`,
+| ---- | ------ | ---- | -------- | ------------- | ------- | ---- |
+| all  | course | exam | practice | communication | teacher | info |`,
 };
 
 async function handler(ctx) {
@@ -121,7 +107,7 @@ async function handler(ctx) {
             const articleData = articleApiResponse.data.data;
             articleData.id = articleMeta.id;
 
-            let articleFullText = null;
+            let articleFullText: string | null = null;
             if (!isRedirectPage(articleData)) {
                 articleFullText = generateArticleFullText(articleData);
             }
@@ -130,7 +116,7 @@ async function handler(ctx) {
                 title: articleData.name,
                 link: articleUrl,
                 description: articleFullText,
-                pubDate: generateArticlePubDate(articleData.createDate).toUTCString(),
+                pubDate: generateArticlePubDate(articleData.createDate),
             };
 
             cache.set(articleUrl, JSON.stringify(item));

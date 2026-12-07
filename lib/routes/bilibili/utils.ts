@@ -1,13 +1,14 @@
-import { getCurrentPath } from '@/utils/helpers';
-const __dirname = getCurrentPath(import.meta.url);
+/* oxlint-disable unicorn/prefer-code-point */
+import CryptoJS from 'crypto-js';
 
 import { config } from '@/config';
-import md5 from '@/utils/md5';
+import type cacheModule from '@/utils/cache';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
-import { art } from '@/utils/render';
-import CryptoJS from 'crypto-js';
-import path from 'node:path';
-import { MediaResult, ResultResponse, SeasonResult } from './types';
+import type { Page } from '@/utils/playwright';
+
+import { renderDescription } from './templates/description';
+import type { MediaResult, ResultResponse, SeasonResult } from './types';
 
 // a
 function randomHexStr(length) {
@@ -35,7 +36,7 @@ function padStringWithZeros(string, length) {
 }
 
 function lsid() {
-    const e = Date.now().toString(16).toUpperCase();
+    const e = Temporal.Now.instant().epochMilliseconds.toString(16).toUpperCase();
     const lsid = randomHexStr(8) + '_' + e;
     return lsid;
 }
@@ -46,7 +47,7 @@ function _uuid() {
     const r = randomHexStr(4);
     const n = randomHexStr(4);
     const o = randomHexStr(12);
-    const i = Date.now();
+    const i = Temporal.Now.instant().epochMilliseconds;
     return e + '-' + t + '-' + r + '-' + n + '-' + o + padStringWithZeros((i % 100000).toString(), 5) + 'infoc';
 }
 
@@ -67,15 +68,11 @@ function hexsign(e) {
     return o;
 }
 
-function addRenderData(params, renderData) {
-    return `${params}&w_webid=${encodeURIComponent(renderData)}`;
-}
-
 function addWbiVerifyInfo(params, wbiVerifyString) {
     const searchParams = new URLSearchParams(params);
     searchParams.sort();
     const verifyParam = searchParams.toString();
-    const wts = Math.round(Date.now() / 1000);
+    const wts = Math.round(Temporal.Now.instant().epochMilliseconds / 1000);
     const w_rid = md5(`${verifyParam}&wts=${wts}${wbiVerifyString}`);
     return `${params}&w_rid=${w_rid}&wts=${wts}`;
 }
@@ -173,7 +170,7 @@ function getDmImgInterT(tag: string) {
 }
 
 function getDmImgInterC(className: string) {
-    return Buffer.from(className).toString('base64').slice(0, -2);
+    return Buffer.from(className).toBase64().slice(0, -2);
 }
 
 function getDmImgInterOf(top: number, left: number) {
@@ -187,8 +184,8 @@ function getDmImgInterWh(width: number, height: number) {
 }
 
 function addDmVerifyInfo(params: string, dmImgList: string) {
-    const dmImgStr = Buffer.from('no webgl').toString('base64').slice(0, -2);
-    const dmCoverImgStr = Buffer.from('no webgl').toString('base64').slice(0, -2);
+    const dmImgStr = Buffer.from('no webgl').toBase64().slice(0, -2);
+    const dmCoverImgStr = Buffer.from('no webgl').toBase64().slice(0, -2);
     return `${params}&dm_img_list=${dmImgList}&dm_img_str=${dmImgStr}&dm_cover_img_str=${dmCoverImgStr}`;
 }
 
@@ -205,7 +202,7 @@ const bvidTime = 1_589_990_400;
  * @param cache - 缓存 module。
  * @returns {Promise<MediaResult>} 番剧信息。
  */
-export const getBangumi = (id: string, cache): Promise<MediaResult> =>
+const getBangumi = (id: string, cache: typeof cacheModule): Promise<MediaResult> =>
     cache.tryGet(
         `bilibili:getBangumi:${id}`,
         async () => {
@@ -222,7 +219,7 @@ export const getBangumi = (id: string, cache): Promise<MediaResult> =>
         },
         config.cache.routeExpire,
         false
-    ) as Promise<MediaResult>;
+    );
 
 /**
  * 获取番剧分集信息并缓存
@@ -231,7 +228,7 @@ export const getBangumi = (id: string, cache): Promise<MediaResult> =>
  * @param cache - 缓存 module。
  * @returns {Promise<SeasonResult>} 番剧分集信息。
  */
-export const getBangumiItems = (id: string, cache): Promise<SeasonResult> =>
+const getBangumiItems = (id: string, cache: typeof cacheModule): Promise<SeasonResult> =>
     cache.tryGet(
         `bilibili:getBangumiItems:${id}`,
         async () => {
@@ -244,24 +241,24 @@ export const getBangumiItems = (id: string, cache): Promise<SeasonResult> =>
         },
         config.cache.routeExpire,
         false
-    ) as Promise<SeasonResult>;
+    );
 
 /**
- * 使用模板渲染 UGC（用户生成内容）描述。
+ * Render the UGC (user-generated content) description.
  *
- * @param {boolean} embed - 是否嵌入视频。
- * @param {string} img - 要包含在描述中的图片 URL。
- * @param {string} description - UGC 的文本描述。
- * @param {string} [aid] - 可选。UGC 的 aid。
- * @param {string} [cid] - 可选。UGC 的 cid。
- * @param {string} [bvid] - 可选。UGC 的 bvid。
- * @returns {string} 渲染的 UGC 描述。
+ * @param {boolean} embed - Whether to embed the video.
+ * @param {string} img - Image URL to include in the description.
+ * @param {string} description - UGC text description.
+ * @param {string} [aid] - Optional UGC aid.
+ * @param {string} [cid] - Optional UGC cid.
+ * @param {string} [bvid] - Optional UGC bvid.
+ * @returns {string} Rendered UGC description.
  *
- * @see https://player.bilibili.com/ 获取更多信息。
+ * @see https://player.bilibili.com/ for details.
  */
-export const renderUGCDescription = (embed: boolean, img: string, description: string, aid?: string, cid?: string, bvid?: string): string => {
+const renderUGCDescription = (embed: boolean, img: string, description: string, aid?: string, cid?: string, bvid?: string): string => {
     // docs: https://player.bilibili.com/
-    const rendered = art(path.join(__dirname, 'templates/description.art'), {
+    const rendered = renderDescription({
         embed,
         ugc: true,
         aid,
@@ -274,20 +271,20 @@ export const renderUGCDescription = (embed: boolean, img: string, description: s
 };
 
 /**
- * 使用模板渲染 OGV（原创视频）描述。
+ * Render the OGV (original video) description.
  *
- * @param {boolean} embed - 是否嵌入视频。
- * @param {string} img - 要包含在描述中的图片 URL。
- * @param {string} description - OGV 的文本描述。
- * @param {string} [seasonId] - 可选。OGV 的季 ID。
- * @param {string} [episodeId] - 可选。OGV 的集 ID。
- * @returns {string} 渲染的 OGV 描述。
+ * @param {boolean} embed - Whether to embed the video.
+ * @param {string} img - Image URL to include in the description.
+ * @param {string} description - OGV text description.
+ * @param {string} [seasonId] - Optional OGV season ID.
+ * @param {string} [episodeId] - Optional OGV episode ID.
+ * @returns {string} Rendered OGV description.
  *
- * @see https://player.bilibili.com/ 获取更多信息。
+ * @see https://player.bilibili.com/ for details.
  */
-export const renderOGVDescription = (embed: boolean, img: string, description: string, seasonId?: string, episodeId?: string): string => {
+const renderOGVDescription = (embed: boolean, img: string, description: string, seasonId?: string, episodeId?: string): string => {
     // docs: https://player.bilibili.com/
-    const rendered = art(path.join(__dirname, 'templates/description.art'), {
+    const rendered = renderDescription({
         embed,
         ogv: true,
         seasonId,
@@ -297,6 +294,18 @@ export const renderOGVDescription = (embed: boolean, img: string, description: s
     });
     return rendered;
 };
+
+export function getVideoUrl(bvid: string): string;
+export function getVideoUrl(bvid?: string): string | undefined;
+export function getVideoUrl(bvid?: string): string | undefined {
+    return bvid ? `https://www.bilibili.com/blackboard/newplayer.html?isOutside=true&autoplay=true&danmaku=true&muted=false&highQuality=true&bvid=${bvid}` : undefined;
+}
+export const getLiveUrl = (roomId?: string) => (roomId ? `https://www.bilibili.com/blackboard/live/live-activity-player.html?cid=${roomId}` : undefined);
+
+// Bilibili web pages ask the API for machine-translated titles and descriptions
+// when the browser language is not Chinese, e.g. the en-US default of headless Chromium.
+// The `always_translate=0` cookie keeps the original text.
+const disableAutoTranslate = (page: Page) => page.context().addCookies([{ name: 'always_translate', value: '0', domain: '.bilibili.com', path: '/' }]);
 
 export default {
     lsid,
@@ -308,9 +317,10 @@ export default {
     addDmVerifyInfo,
     addDmVerifyInfoWithInter,
     bvidTime,
-    addRenderData,
     getBangumi,
     getBangumiItems,
     renderUGCDescription,
     renderOGVDescription,
+    getVideoUrl,
+    disableAutoTranslate,
 };

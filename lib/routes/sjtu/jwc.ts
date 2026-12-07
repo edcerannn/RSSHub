@@ -1,33 +1,27 @@
-import { Route } from '@/types';
+import { load } from 'cheerio';
+import pMap from 'p-map';
+
+import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { load } from 'cheerio';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
-const urlRoot = 'https://jwc.sjtu.edu.cn/xwtg';
+const urlRoot = 'https://jwc.sjtu.edu.cn';
 
 async function getFullArticle(link) {
-    const response = await got(link).catch(() => null);
+    const response = await got(link);
     if (!response) {
         return null;
     }
     const $ = load(response.body);
+    if ($('title').text() === '系统提示' && $('body').text().includes('该栏目内容已设置访问权限，请切换到校内IP访问。')) {
+        return;
+    }
     const content = $('.content-con');
     if (content.length === 0) {
         return null;
     }
-    // resolve links of <img> and <a>
-    content.find('img').each((_, e) => {
-        const relativeLink = $(e).attr('src');
-        const absLink = new URL(relativeLink, urlRoot).href;
-        $(e).attr('src', absLink);
-    });
-    content.find('a').each((_, e) => {
-        const relativeLink = $(e).attr('href');
-        const absLink = new URL(relativeLink, urlRoot).href;
-        $(e).attr('href', absLink);
-    });
-    return content.html() + ($('.Newslist2').length ? $('.Newslist2').html() : '');
+    return content.html()! + ($('.Newslist2').length ? $('.Newslist2').html() : '')!;
 }
 
 export const route: Route = {
@@ -46,9 +40,9 @@ export const route: Route = {
     name: '教务处通知公告',
     maintainers: ['SeanChao'],
     handler,
-    description: `| 新闻中心 | 通知通告 | 教学运行  | 注册学务 | 研究办 | 教改办 | 综合办 | 语言文字 | 工会与支部 | 通识教育 |
-  | -------- | -------- | --------- | -------- | ------ | ------ | ------ | -------- | ---------- | -------- |
-  | news     | notice   | operation | affairs  | yjb    | jgb    | zhb    | language | party      | ge       |`,
+    description: `| 新闻中心 | 通知通告 | 教学运行  | 注册学务 | 研究办 | 教改办 | 综合办 | 语言文字 | 工会与支部 | 通识教育 | 面向学生的通知 |
+| -------- | -------- | --------- | -------- | ------ | ------ | ------ | -------- | ---------- | -------- | -------------- |
+| news     | notice   | operation | affairs  | yjb    | jgb    | zhb    | language | party      | ge       | students       |`,
 };
 
 async function handler(ctx) {
@@ -56,47 +50,51 @@ async function handler(ctx) {
     const config = {
         all: {
             section: '通知通告',
-            link: '/tztg.htm',
+            link: '/xwtg/tztg.htm',
         },
         news: {
-            link: '/xwzx.htm',
+            link: '/xwtg/xwzx.htm',
             section: '新闻中心',
         },
         notice: {
-            link: '/tztg.htm',
+            link: '/xwtg/tztg.htm',
             section: '通知通告',
         },
         operation: {
-            link: '/jxyx.htm',
+            link: '/xwtg/jxyx.htm',
             section: '教学运行',
         },
         affairs: {
-            link: '/zcxw.htm',
+            link: '/xwtg/zcxw.htm',
             section: '注册学务',
         },
         yjb: {
-            link: '/yjb.htm',
+            link: '/xwtg/yjb.htm',
             section: '研究办',
         },
         jgb: {
-            link: '/jgb.htm',
+            link: '/xwtg/jgb.htm',
             section: '教改办',
         },
         zhb: {
-            link: '/zhb.htm',
+            link: '/xwtg/zhb.htm',
             section: '综合办',
         },
         language: {
-            link: '/yywz.htm',
+            link: '/xwtg/yywz.htm',
             section: '语言文字',
         },
         party: {
-            link: '/ghyzb.htm',
+            link: '/xwtg/ghyzb.htm',
             section: '工会与支部',
         },
         ge: {
-            link: '/tsjy.htm',
+            link: '/xwtg/tsjy.htm',
             section: '通识教育',
+        },
+        students: {
+            link: '/index/mxxsdtz.htm',
+            section: '面向学生的通知',
         },
     };
 
@@ -109,29 +107,21 @@ async function handler(ctx) {
 
     const $ = load(response.body);
 
-    const out = await Promise.all(
-        $('body > div.list-box > div.container > div > div.ny_right > div > div.ny_right_con > div > ul')
-            .find('li')
-            .toArray()
-            .map((e) => {
-                const info = $(e).find('.wz');
-                const relativeLink = info.find('a').attr('href');
-                const link = new URL(relativeLink, sectionLink).href;
-                const title = info.find('a > h2').text();
-                const timeElement = $(e).find('.sj');
-                const day = timeElement.find('h2').text();
-                const yearAndMonth = timeElement.find('p').text();
-                const pubDate = parseDate(`${yearAndMonth}.${day}`, 'YYYY.MM.DD');
-                return cache.tryGet(link, async () => {
-                    const description = await getFullArticle(link);
-                    return {
-                        title,
-                        link,
-                        pubDate,
-                        description,
-                    };
-                });
-            })
+    const out = await pMap(
+        $('body > div.list-box > div.container > div > div.ny_right > div > div.ny_right_con > div > ul').find('li').toArray(),
+        async (e) => {
+            const info = $(e).find('.wz');
+            const relativeLink = info.find('a').attr('href');
+            const link = new URL(relativeLink!, sectionLink).href;
+            const title = info.find('a > h2').text();
+            const timeElement = $(e).find('.sj');
+            const day = timeElement.find('h2').text();
+            const yearAndMonth = timeElement.find('p').text();
+            const pubDate = parseDate(`${yearAndMonth}.${day} +0000`, 'YYYY.MM.DD ZZ');
+            const details = await cache.tryGet(`sjtu:jwc:details:v4:${link}`, async () => ({ description: await getFullArticle(link) }));
+            return { title, link, pubDate, ...details };
+        },
+        { concurrency: 3 }
     );
 
     return {

@@ -1,8 +1,9 @@
-import { Resource } from '@opentelemetry/resources';
+import type { Attributes } from '@opentelemetry/api';
 import { PrometheusExporter, PrometheusSerializer } from '@opentelemetry/exporter-prometheus';
-import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+import { resourceFromAttributes } from '@opentelemetry/resources';
 import { MeterProvider } from '@opentelemetry/sdk-metrics';
-import { Attributes } from '@opentelemetry/api';
+import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+
 import { config } from '@/config';
 
 interface IMetricAttributes extends Attributes {
@@ -17,10 +18,11 @@ interface IHistogramAttributes extends IMetricAttributes {
 
 const METRIC_PREFIX = 'rsshub';
 
-const exporter = new PrometheusExporter({});
+// metrics are served by lib/routes/metrics.ts on the app port, the exporter needs no server of its own
+const exporter = new PrometheusExporter({ preventServerStart: true });
 
 const provider = new MeterProvider({
-    resource: new Resource({
+    resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: 'rsshub',
     }),
     readers: [exporter],
@@ -54,14 +56,7 @@ export const requestMetric = {
     },
 };
 
-export const getContext = () =>
-    new Promise<string>((resolve, reject) => {
-        exporter
-            .collect()
-            .then((value) => {
-                resolve(serializer.serialize(value.resourceMetrics));
-            })
-            .finally(() => {
-                reject('');
-            });
-    });
+export const getContext = async (): Promise<string> => {
+    const value = await exporter.collect();
+    return serializer.serialize(value.resourceMetrics);
+};

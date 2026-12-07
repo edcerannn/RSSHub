@@ -1,7 +1,8 @@
-import { Route } from '@/types';
-import got from '@/utils/got';
 import { load } from 'cheerio';
-import { parseDate } from '@/utils/parse-date';
+
+import type { Route } from '@/types';
+import got from '@/utils/got';
+import { parseDateStrict } from '@/utils/time';
 
 export const route: Route = {
     path: ['/aia/notice/:type?', '/auto/notice/:type?'],
@@ -20,8 +21,8 @@ export const route: Route = {
     maintainers: ['budui'],
     handler,
     description: `| 最新 | 党政 | 科研 | 本科生 | 研究生 | 学工思政 | 离退休 |
-  | ---- | ---- | ---- | ------ | ------ | -------- | ------ |
-  |      | dz   | ky   | bk     | yjs    | xgsz     | litui  |`,
+| ---- | ---- | ---- | ------ | ------ | -------- | ------ |
+|      | dz   | ky   | bk     | yjs    | xgsz     | litui  |`,
 };
 
 async function handler(ctx) {
@@ -39,12 +40,13 @@ async function handler(ctx) {
         item:
             list &&
             list.toArray().map((item) => {
-                item = $(item);
+                const $item = $(item);
+                const pubDate = parseDateStrict(`${$item.find('.date3 div').text()}-${$item.find('.date3 p').text()}`, ['YYYY-MM-DD', 'YYYY-MM-D'], 8);
                 return {
-                    title: item.find('a h2').text(),
-                    description: item.find('a div').text() || title,
-                    pubDate: parseDate(item.find('.date3').text(), 'DDYYYY-MM'),
-                    link: new URL(item.find('a').attr('href'), link).href,
+                    title: $item.find('a h2').text(),
+                    description: $item.find('a div').text() || title,
+                    pubDate,
+                    link: new URL($item.find('a').attr('href')!, link).href,
                 };
             }),
     };

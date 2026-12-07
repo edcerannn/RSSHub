@@ -1,9 +1,26 @@
-import { Route } from '@/types';
+import pMap from 'p-map';
+
+import { renderYoutube } from '@/routes/youtube/utils';
+import type { Data, Route } from '@/types';
 import cache from '@/utils/cache';
-import got from '@/utils/got';
-import { load } from 'cheerio';
-import { parseDate } from '@/utils/parse-date';
-import asyncPool from 'tiny-async-pool';
+import ofetch from '@/utils/ofetch';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
+
+type NewsArticle = {
+    title: string;
+    author: string;
+    content: string;
+    category: string;
+    tags: string[];
+    publishTime: string;
+    youtubeId?: string;
+    coverImage?: { imageUrl: string } | null;
+};
+
+type NewsListResponse = {
+    data: { articles: Array<{ id: string; link: string }> };
+};
 
 export const route: Route = {
     path: '/:category',
@@ -20,6 +37,14 @@ export const route: Route = {
     },
     radar: [
         {
+            source: ['news.cts.com.tw/breaking/list'],
+            target: '/real',
+        },
+        {
+            source: ['news.cts.com.tw/:category/list'],
+            target: '/:category',
+        },
+        {
             source: ['news.cts.com.tw/:category/index.html'],
         },
     ],
@@ -27,42 +52,44 @@ export const route: Route = {
     maintainers: ['miles170'],
     handler,
     description: `| 即時 | 氣象    | 政治     | 國際          | 社會    | 運動   | 生活 | 財經  | 台語      | 地方  | 產業 | 綜合    | 藝文 | 娛樂      |
-  | ---- | ------- | -------- | ------------- | ------- | ------ | ---- | ----- | --------- | ----- | ---- | ------- | ---- | --------- |
-  | real | weather | politics | international | society | sports | life | money | taiwanese | local | pr   | general | arts | entertain |`,
+| ---- | ------- | -------- | ------------- | ------- | ------ | ---- | ----- | --------- | ----- | ---- | ------- | ---- | --------- |
+| real | weather | politics | international | society | sports | life | money | taiwanese | local | pr   | general | arts | entertain |`,
 };
 
-async function handler(ctx) {
+async function handler(ctx): Promise<Data> {
     const category = ctx.req.param('category');
-    const currentUrl = `https://news.cts.com.tw/${category}/index.html`;
-    const response = await got(currentUrl);
-    const $ = load(response.data);
-    const items = [];
-    for await (const data of asyncPool(5, $('#newslist-top a[title]').slice(0, ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 20), (item) => {
-        item = $(item);
-        const link = item.attr('href');
-        return cache.tryGet(link, async () => {
-            const response = await got(link);
-            const $ = load(response.data);
-            const author = $('.artical-content p:eq(0)').text().trim();
-            $('.artical-content p:eq(0), .artical-content .flexbox').remove();
-
-            return {
-                title: item.attr('title'),
-                author,
-                description: $('.artical-content').html(),
-                category: $('meta[property="article:section"]').attr('content'),
-                pubDate: parseDate($('meta[property="article:published_time"]').attr('content')),
-                link,
-            };
-        });
-    })) {
-        items.push(data);
-    }
+    const rootUrl = 'https://news.cts.com.tw';
+    const currentUrl = `${rootUrl}/${category === 'real' ? 'breaking' : category}/list`;
+    const limit = getRouteLimit(ctx, 20);
+    const listPath = category === 'real' || category === 'breaking' ? 'breaking-list' : category === 'taiwanese' ? 'taiwanese-list' : `${category}/list`;
+    const apiUrl = `${rootUrl}/api/news/${listPath}`;
+    const response = await ofetch<NewsListResponse>(apiUrl, { query: { page: 1, limit } });
+    const items = await pMap(
+        response.data.articles,
+        (item) => {
+            const link = new URL(item.link, rootUrl).href;
+            return cache.tryGet(link, async () => {
+                const response = await ofetch<{ data: { article: NewsArticle } }>(`${rootUrl}/api/news/${item.id}`);
+                const article = response.data.article;
+                const video = article.youtubeId ? renderYoutube(true, article.youtubeId) : '';
+                return {
+                    title: article.title,
+                    author: article.author,
+                    description: video + article.content,
+                    category: [article.category, ...article.tags],
+                    pubDate: parseDate(article.publishTime, 8),
+                    image: article.coverImage?.imageUrl,
+                    link,
+                };
+            });
+        },
+        { concurrency: 5 }
+    );
 
     return {
-        title: $('title').text(),
+        title: `華視新聞網 - ${category === 'real' || category === 'breaking' ? '即時' : category === 'taiwanese' ? '台語' : (items[0]?.category[0] ?? category)}`,
         link: currentUrl,
-        description: $('meta[name="description"]').attr('content'),
+        language: 'zh-TW',
         item: items,
     };
 }

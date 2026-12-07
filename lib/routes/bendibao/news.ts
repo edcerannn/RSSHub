@@ -1,11 +1,11 @@
-import { Route } from '@/types';
+import { load } from 'cheerio';
+
+import InvalidParameterError from '@/errors/types/invalid-parameter';
+import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { load } from 'cheerio';
-import timezone from '@/utils/timezone';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 import { isValidHost } from '@/utils/valid-host';
-import InvalidParameterError from '@/errors/types/invalid-parameter';
 
 export const route: Route = {
     path: '/news/:city',
@@ -30,15 +30,24 @@ export const route: Route = {
     handler,
     url: 'bendibao.com/',
     description: `| 城市名 | 缩写 |
-  | ------ | ---- |
-  | 北京   | bj   |
-  | 上海   | sh   |
-  | 广州   | gz   |
-  | 深圳   | sz   |
+| ------ | ---- |
+| 北京   | bj   |
+| 上海   | sh   |
+| 广州   | gz   |
+| 深圳   | sz   |
 
-  更多城市请参见 [这里](http://www.bendibao.com/city.htm)
+更多城市请参见 [这里](http://www.bendibao.com/city.htm)
 
-  > **香港特别行政区** 和 **澳门特别行政区** 的本地宝城市页面不更新资讯。`,
+> **香港特别行政区** 和 **澳门特别行政区** 的本地宝城市页面不更新资讯。`,
+};
+
+// only follow links on the site itself
+const isSiteItem = (item: DataItem) => {
+    if (!item.link) {
+        return false;
+    }
+    const { protocol, hostname } = new URL(item.link);
+    return ['http:', 'https:'].includes(protocol) && (hostname === 'bendibao.com' || hostname.endsWith('.bendibao.com'));
 };
 
 async function handler(ctx) {
@@ -58,20 +67,21 @@ async function handler(ctx) {
     const title =
         $('title')
             .text()
-            .replace(/-爱上本地宝，生活会更好/, '') + `焦点资讯`;
+            .replace(/-爱上本地宝，生活会更好/, '') + '焦点资讯';
 
     let items = $('ul.focus-news li')
         .toArray()
-        .map((item) => {
-            item = $(item).find('a');
+        .map((item): DataItem => {
+            const $item = $(item).find('a');
 
-            const link = item.attr('href');
+            const link = $item.attr('href');
 
             return {
-                title: item.text(),
-                link: link.indexOf('http') === 0 ? link : `${rootUrl}${link}`,
+                title: $item.text(),
+                link: link && new URL(link, rootUrl).href,
             };
-        });
+        })
+        .filter((item) => isSiteItem(item));
 
     // Cities share 2 sets of ui.
     //
@@ -90,21 +100,22 @@ async function handler(ctx) {
 
         items = $('#listNewsTimeLy div.info')
             .toArray()
-            .map((item) => {
-                item = $(item).find('a');
+            .map((item): DataItem => {
+                const $item = $(item).find('a');
 
-                const link = item.attr('href');
+                const link = $item.attr('href');
 
                 return {
-                    title: item.text(),
-                    link: link.indexOf('http') === 0 ? link : `${rootUrl}${link}`,
+                    title: $item.text(),
+                    link: link && new URL(link, rootUrl).href,
                 };
-            });
+            })
+            .filter((item) => isSiteItem(item));
     }
 
     items = await Promise.all(
         items.map((item) =>
-            cache.tryGet(item.link, async () => {
+            cache.tryGet(item.link!, async () => {
                 try {
                     const detailResponse = await got({
                         method: 'get',
@@ -121,18 +132,12 @@ async function handler(ctx) {
 
                     // Spans for publish dates are the same cases as above.
 
-                    item.pubDate = timezone(
-                        parseDate(
-                            content('span.time')
-                                .text()
-                                .replace(/发布时间：/, '') ?? content('span.public_time').text()
-                        ),
-                        +8
-                    );
+                    const pubTime = (content('span.time').text() || content('span.public_time').text() || content('.top-time').text()).match(/\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}(?::\d{2})?)?/)?.[0];
+                    item.pubDate = pubTime ? parseDate(pubTime, 8) : undefined;
 
                     return item;
                 } catch {
-                    return '';
+                    return item;
                 }
             })
         )

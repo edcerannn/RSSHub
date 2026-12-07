@@ -1,5 +1,6 @@
-import { fileURLToPath } from 'url';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { stringifyQuery } from 'ufo';
 
 export const getRouteNameFromPath = (path: string) => {
@@ -18,13 +19,13 @@ export const getPath = (request: Request): string => {
 
 const humanize = (times: string[]) => {
     const [delimiter, separator] = [',', '.'];
-    const orderTimes = times.map((v) => v.replaceAll(/(\d)(?=(\d{3})+(?!\d))/g, '$1' + delimiter));
+    const orderTimes = times.map((v) => v.replaceAll(/(\d)(?=(\d{3})+(?!\d))/g, (_match, p1) => p1 + delimiter));
     return orderTimes.join(separator);
 };
 
 export const time = (start: number) => {
-    const delta = Date.now() - start;
-    return humanize([delta < 1000 ? delta + 'ms' : Math.round(delta / 1000) + 's']);
+    const delta = performance.now() - start;
+    return humanize([delta < 1000 ? Math.round(delta) + 'ms' : Math.round(delta / 1000) + 's']);
 };
 
 export const getCurrentPath = (metaUrl: string) => {

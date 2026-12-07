@@ -1,8 +1,11 @@
-import { Route } from '@/types';
+import type { CheerioOptions } from 'cheerio';
+import { load } from 'cheerio';
+import pMap from 'p-map';
+
+import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { load } from 'cheerio';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const BASE = 'https://www.timednews.com/topic';
 
@@ -55,7 +58,7 @@ const PATH_LIST = {
 
 export const route: Route = {
     path: '/news/:type?',
-    categories: ['new-media', 'popular'],
+    categories: ['new-media'],
     example: '/timednews/news',
     parameters: { type: '子分类，见下表，默认为全部' },
     features: {
@@ -71,10 +74,23 @@ export const route: Route = {
     handler,
     description: `子分类
 
-  | 全部 | 时政           | 财经    | 科技       | 社会   | 体娱   | 国际          | 美国 | 中国 | 欧洲   | 评论     |
-  | ---- | -------------- | ------- | ---------- | ------ | ------ | ------------- | ---- | ---- | ------ | -------- |
-  | all  | currentAffairs | finance | technology | social | sports | international | usa  | cn   | europe | comments |`,
+| 全部 | 时政           | 财经    | 科技       | 社会   | 体娱   | 国际          | 美国 | 中国 | 欧洲   | 评论     |
+| ---- | -------------- | ------- | ---------- | ------ | ------ | ------------- | ---- | ---- | ------ | -------- |
+| all  | currentAffairs | finance | technology | social | sports | international | usa  | cn   | europe | comments |`,
 };
+
+async function getArticleDetails(link: string): Promise<Pick<DataItem, 'author' | 'pubDate' | 'description'>> {
+    return await cache.tryGet(link, async () => {
+        const response = await got(link);
+        const $ = load(response.data, { decodeEntities: false } as CheerioOptions);
+        $('.event .twitter').remove();
+        return {
+            pubDate: parseDate(`${$('.datetime #publishdate').text()} +0000`, 'YYYY-MM-DD ZZ'),
+            author: $('.datetime #author').text(),
+            description: $('.event').html(),
+        };
+    });
+}
 
 async function handler(ctx) {
     const type = ctx.req.param('type') ?? 'all';
@@ -87,33 +103,16 @@ async function handler(ctx) {
     const $ = load(res.data);
 
     const list = $('#content li')
-        .map((i, e) => {
-            const c = load(e);
+        .toArray()
+        .map((e): DataItem => {
+            const c = $(e);
             return {
-                title: c('a').text().trim(),
-                link: c('a').attr('href'),
+                title: c.find('a').text(),
+                link: c.find('a').attr('href'),
             };
-        })
-        .get();
+        });
 
-    const items = await Promise.all(
-        list.map((item) =>
-            cache.tryGet(item.link, async () => {
-                const detailResponse = await got({
-                    method: 'get',
-                    url: item.link,
-                });
-
-                const c = load(detailResponse.data, { decodeEntities: false });
-                c('.event .twitter').remove();
-                item.pubDate = parseDate(c('.datetime #publishdate').text(), 'YYYY-MM-DD');
-                item.author = c('.datetime #author').text();
-                item.description = c('.event').html();
-
-                return item;
-            })
-        )
-    );
+    const items = await pMap(list, async (item) => ({ ...item, ...(await getArticleDetails(item.link!)) }), { concurrency: 3 });
 
     const ret = {
         title: '时刻新闻',

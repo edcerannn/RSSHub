@@ -1,7 +1,8 @@
-import { Route } from '@/types';
-import { parseDate } from '@/utils/parse-date';
-import got from '@/utils/got';
 import { load } from 'cheerio';
+
+import type { Route } from '@/types';
+import got from '@/utils/got';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/',
@@ -17,29 +18,32 @@ export const route: Route = {
     handler,
     url: 'zhujiceping.com/',
 };
-
 async function handler() {
     const url = 'https://www.zhujiceping.com/';
     const response = await got({ method: 'get', url });
     const $ = load(response.data);
-
     const list = $('article.excerpt')
-        .map((i, e) => {
+        .toArray()
+        .map((e) => {
             const element = $(e);
             const title = element.find('h2 > a').attr('title');
             const link = element.find('h2 > a').attr('href');
             const description = element.find('p.note').text();
             const dateraw = element.find('time').text();
-
+            element.find('.meta .cat i').remove();
             return {
-                title,
+                title: title!,
                 description,
                 link,
+                image: element.find('a.focus img.thumb').attr('src'),
+                category: element
+                    .find('.meta .cat')
+                    .toArray()
+                    .map((category) => $(category).text())
+                    .filter(Boolean),
                 pubDate: parseDate(dateraw, 'YYYY-MM-DD'),
             };
-        })
-        .get();
-
+        });
     return {
         title: '国外主机测评',
         link: url,

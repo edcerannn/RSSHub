@@ -1,6 +1,6 @@
-import { Route } from '@/types';
+import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/convert/:query?',
@@ -24,18 +24,24 @@ async function handler(ctx) {
     const query = ctx.req.param('query') ?? ''; // beginDate=2018-08-18&endDate=2019-08-18&companyCode=603283&title=股份
     const pageUrl = 'https://bond.sse.com.cn/disclosure/announ/convertible/';
     const host = 'https://www.sse.com.cn';
+    const queries: Record<string, string> = {};
+    if (query) {
+        const pairs = query.split('&');
+        for (const pair of pairs) {
+            const [key, value] = pair.split('=', 2);
+            if (key) {
+                queries[key] = value;
+            }
+        }
+    }
 
     const response = await got('https://query.sse.com.cn/infodisplay/queryBulletinKzzTipsNew.do', {
         searchParams: {
             isPagination: true,
             'pageHelp.pageSize': 20,
             flag: 0,
-            _: Date.now(),
-            ...query.split('&').reduce((acc, cur) => {
-                const [key, value] = cur.split('=');
-                acc[key] = value;
-                return acc;
-            }, {}),
+            _: Temporal.Now.instant().epochMilliseconds,
+            ...queries,
         },
         headers: {
             Referer: pageUrl,
@@ -45,7 +51,7 @@ async function handler(ctx) {
     const items = response.data.result.map((item) => ({
         title: item.title,
         description: `${host}${item.URL}`,
-        pubDate: parseDate(item.ADDDATE),
+        pubDate: parseDate(item.ADDDATE, 8),
         link: `${host}${item.URL}`,
         author: item.security_Code,
     }));
